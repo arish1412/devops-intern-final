@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#101827">
+    <title>NGINX DevOps Demo</title>
+    <style>
+      :root { color-scheme: dark; font-family: system-ui, sans-serif; }
+      body { align-items: center; background: #101827; display: flex; justify-content: center; margin: 0; min-height: 100vh; }
+      main { background: #192437; border: 1px solid #31425e; border-radius: 1rem; max-width: 38rem; padding: 2.5rem; }
+      h1 { color: #f4f7fb; margin-top: 0; }
+      p { color: #c4d0e0; line-height: 1.6; }
+      code { background: #101827; border-radius: .3rem; color: #9de1c1; padding: .2rem .4rem; overflow-wrap: anywhere; }
+      .label { color: #8ea2bf; font-size: .85rem; margin-bottom: .35rem; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <p class="label">DevOps Intern Project</p>
+      <h1>NGINX is serving this site</h1>
+      <p>A small static site deployed with Docker and Nomad, with health checks and centralized logs.</p>
+      <p>Maintainer: <strong>Arish1412</strong></p>
+      <p class="label">Build SHA</p>
+      <code>@@BUILD_SHA@@</code>
+    </main>
+  </body>
+</html>

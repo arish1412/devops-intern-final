@@ -1,207 +1,119 @@
-# DevOps Intern Final - Workflow Demo
+# NGINX DevOps Intern Project
 
-**Author:** arish1412
+**Author:** Arish1412
 
-**Repository:** https://github.com/arish1412/devops-intern-final
+**Repository:** [arish1412/devops-intern-final](https://github.com/arish1412/devops-intern-final)
 
-**Date:** 2026-08-12
+[![CI](https://github.com/arish1412/devops-intern-final/actions/workflows/ci.yml/badge.svg)](https://github.com/arish1412/devops-intern-final/actions/workflows/ci.yml)
 
-This project demonstrates a small DevOps workflow: source control, a GitHub Actions check, a pinned Docker image, a Nomad job, and Loki log collection through Promtail.
+A small NGINX static site delivered as a non-root Docker image, tested in GitHub Actions, deployed as a Nomad service, and observed with Loki, Promtail, and Grafana.
 
-CI status: ![CI](https://github.com/arish1412/devops-intern-final/actions/workflows/ci.yml/badge.svg)
+## Prerequisites
 
-## Repository Contents
+- Git and Docker Engine with Docker Compose v2
+- Bash and `curl` to run the project scripts
+- `shellcheck` and Hadolint to run the CI lint checks locally
+- Nomad 1.6 or newer and a Docker-enabled Nomad client to deploy the service
+- A Linux Nomad client host for the monitoring stack's Nomad and Docker log mounts
+- GitHub Actions enabled on the repository; publishing also requires the repository's `GITHUB_TOKEN` to have package write permission
 
-- `hello.py` - prints the application message: `Hello, DevOps!`
-- `Dockerfile` - builds the app on the pinned base image `python:3.11.9-slim-bookworm`
-- `.github/workflows/ci.yml` - runs the app in GitHub Actions with Python `3.11.9`
-- `nomad/hello.nomad` - runs the pinned app image `devops-hello:1.0.0`
-- `monitoring/docker-compose.yml` - starts Loki and Promtail with pinned Grafana image tags
-- `monitoring/loki-config.yml` - single-node Loki filesystem configuration
-- `monitoring/promtail-config.yml` - scrapes Nomad allocation logs and Docker container logs into Loki
-- `scripts/sysinfo.sh` - prints basic Linux host information
-- `.gitignore` - excludes local Python, Docker, editor, and Nomad state
+## Quick Start
 
-## 1. Git History
-
-The repository remote is configured for the submitted GitHub repo:
+Build the image with a build identifier:
 
 ```bash
-git remote -v
+docker build \
+  --build-arg BUILD_SHA="$(git rev-parse --short HEAD)" \
+  --tag nginx-app:local \
+  --file app/Dockerfile app
 ```
 
-Expected output:
-
-```text
-origin  https://github.com/arish1412/devops-intern-final.git (fetch)
-origin  https://github.com/arish1412/devops-intern-final.git (push)
-```
-
-Check the commit history before resubmitting:
+Start the site and verify its health endpoint:
 
 ```bash
-git log --oneline --decorate --max-count 8
+docker run --detach --name nginx-app --publish 8080:8080 nginx-app:local
+./scripts/healthcheck.sh
+curl --fail http://localhost:8080/
+docker rm --force nginx-app
 ```
 
-The current local history before this cleanup was:
+The page displays the build SHA and maintainer name. The image listens on port `8080`, includes a Docker `HEALTHCHECK`, and runs as the unprivileged `nginx-app` user.
 
-```text
-938bd2c (HEAD -> main, origin/main, origin/HEAD) Update README with actual GitHub repo info
-808ce4e Merge remote initial commit
-2027b28 Initial commit
-87ce634 Add DevOps workflow project
-```
+## Project Layout
 
-Screenshot to include: `docs/screenshots/01-git-history.png`
+- `app/` - NGINX configuration, static page, and Dockerfile
+- `scripts/sysinfo.sh` - host information helper
+- `scripts/healthcheck.sh` - retries the health endpoint and succeeds only on HTTP 200
+- `.github/workflows/ci.yml` - ShellCheck, Hadolint, image build/test, and main-only GHCR publishing
+- `nomad/nginx-app.nomad.hcl` - service job with health, update, restart, and reschedule policies
+- `monitoring/` - Loki, Promtail, Grafana Compose stack and setup guide
+- `docs/screenshots/` - submitted captures and evidence inventory
 
-## 2. Run the App Locally
+## CI and GHCR
 
-Run the Python app directly:
+The workflow runs on pull requests and pushes to `main`. It lints both Bash scripts and the app Dockerfile, builds the NGINX image, runs it, checks `/healthz` with `scripts/healthcheck.sh`, verifies the build SHA in the page, and confirms the container is non-root. The `publish` job runs only for pushes to `main` and publishes `ghcr.io/arish1412/devops-intern-final:sha-<commit>`.
+
+After a successful `main` run, deploy its exact image tag with the Nomad variable documented below. GHCR packages may require the Nomad Docker client to be authenticated if the package is private.
+
+## Deploy with Nomad
+
+Build and run locally on a Docker-enabled Nomad client:
 
 ```bash
-python hello.py
+docker build --tag nginx-app:local --file app/Dockerfile app
+nomad job run -var="image=nginx-app:local" nomad/nginx-app.nomad.hcl
+nomad job status nginx-app
+nomad job allocs nginx-app
+nomad alloc status <allocation-id>
+nomad alloc logs <allocation-id> nginx-app
 ```
 
-Expected output:
-
-```text
-Hello, DevOps!
-```
-
-On Linux, the host-info script can also be checked:
+For a published image, replace the local tag with the exact GHCR tag, for example:
 
 ```bash
-chmod +x scripts/sysinfo.sh
-./scripts/sysinfo.sh
+nomad job run \
+  -var="image=ghcr.io/arish1412/devops-intern-final:sha-<commit>" \
+  nomad/nginx-app.nomad.hcl
 ```
 
-## 3. Build and Run the Docker Image
+The job requests 100 CPU units and 64 MB of memory, maps a dynamic host port to container port 8080, checks `/healthz`, and enables automatic rollback, restart, and rescheduling policies. Use `nomad alloc status` to find the mapped port and the service address.
 
-The image tag is pinned to `devops-hello:1.0.0`; no floating tag is used.
+## Monitoring
 
-```bash
-docker build -t devops-hello:1.0.0 .
-docker run --rm --name devops-hello devops-hello:1.0.0
-```
+Start Grafana, Loki, and Promtail on the Nomad client host by following [monitoring/loki_setup.md](monitoring/loki_setup.md). Grafana is available at `http://localhost:3000`; its Loki data source is provisioned automatically. In Explore, query `{job="nomad", stream="stdout"} |= "GET /"` after requesting the site through its Nomad-mapped port.
 
-Expected application output:
+## Screenshots and Evidence
 
-```text
-Hello, DevOps!
-```
+The archive supplied with this submission has been added under `docs/screenshots/` with `submission-` filenames. Those images record the earlier Python demo and its workflow; they are retained as historical captures, not claimed as evidence for the NGINX workflow. The existing blocked screenshots are likewise not passing evidence.
 
-Screenshot to include: `docs/screenshots/02-docker-build-run.png`
+Capture a fresh green run of the current CI, a healthy NGINX Nomad allocation, and the Grafana LogQL result after deployment. Add the Grafana Explore capture as `docs/screenshots/07-grafana-logql.png`. See [docs/screenshots/README.md](docs/screenshots/README.md) for the evidence inventory.
 
-## 4. GitHub Actions
+## Troubleshooting
 
-The workflow at `.github/workflows/ci.yml` runs automatically on every push. It checks out the repo, installs Python `3.11.9`, and runs:
+### The Docker container cannot bind to port 8080
 
-```bash
-python hello.py
-```
+Another process may already be using the host port. Stop that process or map a different host port, for example `--publish 8081:8080`, then run `./scripts/healthcheck.sh http://127.0.0.1:8081/healthz`.
 
-After pushing the cleanup commit, verify the run at:
+### `healthcheck.sh` reports a connection error or non-200 status
 
-```text
-https://github.com/arish1412/devops-intern-final/actions/workflows/ci.yml
-```
+Check `docker ps` and `docker logs nginx-app`, confirm the container is listening on port 8080, and use the exact host port in the health-check URL. The script deliberately fails unless the endpoint returns HTTP 200.
 
-Screenshot to include: `docs/screenshots/03-github-actions.png`
+### A Nomad allocation fails to start or becomes unhealthy
 
-## 5. Run with Nomad
+Run `nomad alloc status <allocation-id>` and `nomad alloc logs <allocation-id> nginx-app`. Confirm the Nomad client has the image locally or can pull the requested tag, that it has enough memory, and that the mapped service port reaches container port 8080.
 
-Prerequisites on the Nomad host:
+### Grafana shows no NGINX logs
 
-- Docker installed and running
-- Nomad installed
-- A local Nomad dev agent or a reachable Nomad cluster
+Run Compose on the Nomad client host and check `docker compose -f monitoring/docker-compose.yaml logs promtail loki`. Verify `/opt/nomad/data/alloc` contains `*.stdout.*` allocation logs and is mounted read-only into Promtail. Generate a request through the Nomad service address and allow Promtail time to ship it.
 
-For a single-node local demo, start Nomad in dev mode:
+### GHCR publishing fails with a permission error
 
-```bash
-sudo nomad agent -dev -bind=0.0.0.0 -data-dir=/opt/nomad/data
-```
+Confirm the workflow run is a push to `main`, not a pull request, and that the repository's Actions workflow token has package write permission. If the published package is private, authenticate the Nomad Docker client to GHCR before deploying.
 
-Build the pinned image on the same host that will run the Nomad Docker task:
+## Known Limitations
 
-```bash
-docker build -t devops-hello:1.0.0 .
-docker image inspect devops-hello:1.0.0 --format '{{.RepoTags}}'
-```
-
-Submit the job:
-
-```bash
-nomad job run nomad/hello.nomad
-```
-
-Verify that the job started and that the allocation completed:
-
-```bash
-nomad job status hello
-nomad alloc status $(nomad job allocs -json hello | jq -r '.[0].ID')
-```
-
-Read the app logs from the allocation:
-
-```bash
-nomad alloc logs $(nomad job allocs -json hello | jq -r '.[0].ID') hello
-```
-
-Expected application log:
-
-```text
-Hello, DevOps!
-```
-
-Screenshots to include:
-
-- `docs/screenshots/04-nomad-status.png`
-- `docs/screenshots/05-nomad-logs.png`
-
-## 6. Collect Logs with Loki
-
-This repo now includes an actual log collection agent. `monitoring/docker-compose.yml` starts:
-
-- Loki `grafana/loki:2.9.8`
-- Promtail `grafana/promtail:2.9.8`
-
-Promtail scrapes:
-
-- Nomad allocation stdout logs from `/opt/nomad/data/alloc`
-- Nomad allocation stderr logs from `/opt/nomad/data/alloc`
-- Docker JSON logs from `/var/lib/docker/containers`
-
-Start Loki and Promtail from the repo root on the Nomad host:
-
-```bash
-docker compose -f monitoring/docker-compose.yml up -d
-docker compose -f monitoring/docker-compose.yml ps
-```
-
-After the Nomad job has run, query Loki for the app log:
-
-```bash
-docker run --rm --network monitoring_default grafana/logcli:2.9.8 \
-  --addr=http://loki:3100 query '{job="nomad"}' --limit=20
-```
-
-Expected query result includes:
-
-```text
-Hello, DevOps!
-```
-
-Screenshot to include: `docs/screenshots/06-loki-query.png`
-
-## 7. Resubmission Checklist
-
-- README is a full walkthrough with concrete commands and expected output.
-- Repository URL is `https://github.com/arish1412/devops-intern-final`.
-- Docker base image is pinned to `python:3.11.9-slim-bookworm`.
-- App image is pinned to `devops-hello:1.0.0`.
-- Loki and Promtail images are pinned to `2.9.8`.
-- Promtail is configured to ingest Nomad and Docker logs into Loki.
-- Nomad verification includes `nomad job status`, `nomad alloc status`, and `nomad alloc logs`.
-- Screenshot filenames are listed in `docs/screenshots/README.md` for final evidence capture.
-- `.gitignore` is included.
+- Loki, Promtail, and Grafana are configured as a single-node demonstration stack without authentication or TLS for Loki.
+- Promtail reads host-specific Linux Nomad and Docker log paths; adapt the mounts for a different Nomad data directory or container runtime.
+- The Nomad job uses a dynamic host port; clients must discover the allocated port rather than assume host port 8080.
+- GHCR publishing runs only on `main`; pull requests validate but do not publish.
+- The supplied screenshots document the old Python demo. Current successful CI, healthy NGINX allocation, and Grafana query evidence must be captured after the new workflow and deployment.
